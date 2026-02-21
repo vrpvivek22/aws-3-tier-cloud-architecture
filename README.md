@@ -1,16 +1,20 @@
 # AWS 3 Tier Cloud Infrastructure
 
-This project implements a highly available and secure 3-tier architecture on AWS using VPC network segmentation, NAT Gateway for controlled outbound access, and Application Load Balancer for traffic distribution.
+This project implements a highly available 3-tier architecture on AWS to deploy a full stack application (React + Node.js + MySQL).
 
-The architecture isolates application and database tiers in private subnets while allowing secure outbound internet access through a NAT Gateway.
+The architecture separates presentation, application, and database layers using VPC network segmentation, Application Load Balancer (ALB), Auto Scaling, and NAT Gateway for controlled outbound internet access.
+
+The Web Tier is deployed in public subnets, while the Application and Database tiers are isolated in private subnets
 
 ---
 
 ## ⚙️ Technology Stack
 
-- Node.js – Application runtime
+- React – Frontend (Production build served via Nginx)
 
-- Nginx – Reverse proxy server
+- Node.js – Backend application runtime
+
+- Nginx – Static file server & reverse proxy
 
 - PM2 – Node.js process manager
 
@@ -20,9 +24,11 @@ The architecture isolates application and database tiers in private subnets whil
 
 - Amazon VPC – Network isolation
 
-- Application Load Balancer – Traffic distribution
+- Application Load Balancer (ALB) – Layer 7 HTTP traffic distribution
 
-- NAT Gateway – Controlled outbound internet access
+- Auto Scaling Group (ASG) – High availability
+
+- NAT Gateway – Secure outbound internet access
 
 ---
 
@@ -30,21 +36,25 @@ The architecture isolates application and database tiers in private subnets whil
 
 - Custom VPC with defined CIDR block
 
-- 2 Public Subnets (for ALB & NAT Gateway)
+- 2 Public Subnets (Web Tier, ALB, NAT Gateway)
 
-- 2 Private Subnets (for Application Tier)
+- 2 Private Subnets (Application Tier & RDS)
 
-- RDS (MySQL) in Private Subnet
+- Public Application Load Balancer
 
-- Application Load Balancer (ALB)
+- Web Tier EC2 instances (Nginx + React build)
 
-- Auto Scaling Group (ASG)
+- Internal Application Layer (Node.js via reverse proxy)
 
-- NAT Gateway for outbound traffic from private subnets
+- Amazon RDS (MySQL) in private subnet
+
+- Auto Scaling Group across multiple AZs
 
 - Internet Gateway (IGW)
 
-- IAM Roles for EC2 instances
+- NAT Gateway for outbound internet access from private subnets
+
+- IAM Roles attached to EC2 instances
 
 <p align="center">
   <img src="architecture/aws-3-tier-arch.png" width="700"/>
@@ -57,6 +67,8 @@ The architecture isolates application and database tiers in private subnets whil
 ### Public Subnets
 
 - Host Application Load Balancer
+
+- Host Web Tier EC2 instances
 
 - Host NAT Gateway
 
@@ -72,140 +84,124 @@ The architecture isolates application and database tiers in private subnets whil
 
 This ensures:
 
-- No direct internet access to EC2 or RDS
+- Application and Database tiers have no direct internet access
 
-- Secure outbound internet access via NAT Gateway
+- Outbound internet traffic from private subnets is routed securely via NAT Gateway
+
+- Database remains isolated from public access
 
 ---
 
 ## 🔄 Traffic Flow
 
-1. User sends HTTP request to Application Load Balancer.
+1. User sends HTTP request to the Public Application Load Balancer.
 
-2. ALB forwards traffic to EC2 instances in private subnets.
+2. ALB distributes traffic across Web Tier EC2 instances in public subnets.
 
-3. Nginx receives the request and acts as a reverse proxy.
+3. Nginx serves the React production build (static files).
 
-4. Nginx forwards the request to the Node.js application running internally.
+4. API requests are reverse proxied to the internal Node.js application.
 
-5. PM2 ensures the Node.js application automatically restarts on failure or instance reboot.
+5. PM2 manages the Node.js process and ensures automatic restart on failure or reboot.
 
-6. Node.js communicates with the RDS database.
+6. The Node.js application communicates with Amazon RDS (MySQL) in private subnets.
 
 ---
 
-## 🛠 Deployment Steps
+## 🛠 Deployment Overview
 
-### 1️⃣ Create VPC
+### 1️⃣ VPC & Networking
 
-- Define IPv4 CIDR block
+- Create custom VPC with CIDR block
 
-- Enable DNS hostnames
+- Enable DNS resolution & hostnames
 
-### 2️⃣ Create Subnets
+- Create 2 Public and 2 Private subnets across different Availability Zones
 
-- 2 Public subnets (different AZs)
+- Attach Internet Gateway
 
-- 2 Private subnets (different AZs)
+- Create NAT Gateway with Elastic IP
 
-### 3️⃣ Attach Internet Gateway
+- Configure route tables:
+  - Public Subnet → Internet Gateway
 
-- Attach IGW to VPC
+  - Private Subnet → NAT Gateway
 
-- Update public route table
+### 2️⃣ Web Tier Setup (Public Subnet)
 
-### 4️⃣ Create NAT Gateway
+- Launch EC2 using Launch Template
 
-- Allocate Elastic IP
+- Install Node.js and dependencies
 
-- Create NAT Gateway in Public Subnet
+- Install and configure Nginx to:
+  - Serve React static build files
 
-- Update private subnet route tables to route internet traffic via NAT
+  - Reverse proxy API requests
 
-### 5️⃣ Configure Route Tables
+- Install PM2 and configure startup script
 
-- Public Subnet → Internet Gateway
+### 3️⃣ Application & Database Tier
 
-- Private Subnet → NAT Gateway
+- Launch Application Tier EC2 in Private Subnets
 
-### 6️⃣ Configure Security Groups
+- Deploy Node.js backend
 
-- ALB: Allow HTTP (80) from internet
+- Create Amazon RDS (MySQL) instance in Private Subnet
 
-- EC2: Allow traffic only from ALB Security Group
+- Disable public access for RDS
 
-- RDS: Allow traffic only from EC2 Security Group
+### 4️⃣ Load Balancing & Scaling
 
-### 7️⃣ Launch EC2 via Launch Template
+- Create Target Group
 
-- Create a Launch Template using Amazon Linux AMI
+- Create Application Load Balancer in Public Subnets
 
-- Attach an IAM Role to the instance
+- Configure HTTP listener (Port 80)
 
-- Install Node.js runtime and required dependencies
+- Attach ALB to Target Group
 
-- Install and configure Nginx as a reverse proxy
+- Create Auto Scaling Group:
+  - Minimum: 2 instances
 
-- Deploy the Node.js application code
+  - Desired: 2 instances
 
-- Install PM2 and start the application using PM2
-
-- Configure PM2 startup to ensure automatic restart on reboot
-
-### 8️⃣ Create Target Group
-
-- Register EC2 instances
-
-### 9️⃣ Create Application Load Balancer
-
-- Attach to Public Subnets
-
-- Configure listener on port 80
-
-- Forward to target group
-
-### 🔟 Create Auto Scaling Group
-
-- Min: 2 instances
-
-- Desired: 2 instances
-
-- Attach to Target Group
-
-### 1️⃣1️⃣ Create RDS Instance
-
-- MySQL engine
-
-- Deploy in Private Subnet
-
-- Disable public access
+  - Multi-AZ deployment
 
 ---
 
 ## 🔐 Security Implementation
 
-- Database isolated in private subnet
+- Database deployed in private subnet with public access disabled
 
-- No direct SSH access from internet (use SSM if implemented)
+- Application tier isolated from direct internet exposure
 
-- IAM roles used instead of storing credentials
+- Security Groups configured with least privilege access:
+  - ALB → Web Tier
 
-- Principle of least privilege applied to security groups
+  - Web Tier → App Tier
+
+  - App Tier → RDS
+
+- IAM Roles used instead of hardcoded credentials
 
 - Private subnet outbound traffic controlled via NAT Gateway
 
-- Security groups configured using least-privilege access between tiers
+- No direct SSH exposure from internet (SSM recommended for access)
 
 ---
 
 ## 📈 Future Enhancements
 
-- Enable Multi-AZ for RDS
+- Enable HTTPS using ACM certificate
 
 - Implement Infrastructure as Code (Terraform)
 
-- Add CloudWatch Alarms & Monitoring
+- Enable RDS Multi-AZ deployment
 
-- Implement CI/CD pipeline
+- Add CloudWatch monitoring & alarms
+
+- Implement CI/CD pipeline (GitHub Actions)
 
 - Add AWS WAF in front of ALB
+
+- Move Web Tier to private subnets for enhanced security
